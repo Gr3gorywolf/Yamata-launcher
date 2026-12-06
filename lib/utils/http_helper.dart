@@ -1,5 +1,39 @@
 import 'package:http/http.dart' as http;
 
+/// Limits waiting for headers and gaps between non-empty response chunks.
+/// Active downloads have no total time limit. Close the client when finished.
+class InactivityHttpClient extends http.BaseClient {
+  static const defaultTimeout = Duration(seconds: 30);
+
+  final http.Client _client;
+  final Duration inactivityTimeout;
+
+  InactivityHttpClient({
+    http.Client? client,
+    this.inactivityTimeout = defaultTimeout,
+  }) : _client = client ?? http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final response = await _client.send(request).timeout(inactivityTimeout);
+    return http.StreamedResponse(
+      response.stream
+          .where((chunk) => chunk.isNotEmpty)
+          .timeout(inactivityTimeout),
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+
+  @override
+  void close() => _client.close();
+}
+
 class HttpHelper {
   // This function sends an HTTP GET request to the specified URI and follows redirects up to a maximum number of times.
   Future<http.StreamedResponse> sendRequestWithRedirects(

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:collection/collection.dart';
-import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import 'package:yamata_launcher/constants/files_constants.dart';
 import 'package:yamata_launcher/database/app_database.dart';
@@ -15,6 +14,7 @@ import 'package:yamata_launcher/services/console_service.dart';
 import 'package:yamata_launcher/services/files_system_service.dart';
 import 'package:yamata_launcher/services/rom_service.dart';
 import 'package:yamata_launcher/utils/cached_fetch.dart';
+import 'package:yamata_launcher/utils/http_helper.dart';
 import 'package:yamata_launcher/utils/plain_text_search.dart';
 import 'package:yamata_launcher/utils/string_helper.dart';
 
@@ -59,15 +59,19 @@ class RomsRepository {
   }
 
   Future<List<RomInfo>> searchRoms(String query) async {
-    var client = new http.Client();
+    final client = InactivityHttpClient();
     var searchUrl =
         "${AppConstants.serverBaseUrl}search?q=${Uri.encodeComponent(query)}";
-    var res = await client.get(Uri.parse(searchUrl));
-    if (res.statusCode == 200) {
-      var results = jsonDecode(res.body) as List<dynamic>;
-      return results.map<RomInfo>((json) => RomInfo.fromJson(json)).toList();
-    } else {
-      return [];
+    try {
+      var res = await client.get(Uri.parse(searchUrl));
+      if (res.statusCode == 200) {
+        var results = jsonDecode(res.body) as List<dynamic>;
+        return results.map<RomInfo>((json) => RomInfo.fromJson(json)).toList();
+      } else {
+        return [];
+      }
+    } finally {
+      client.close();
     }
   }
 
@@ -110,12 +114,16 @@ class RomsRepository {
   }
 
   Future<RomInfo?> fetchRomDetails(String infoLink) async {
-    var client = new http.Client();
-    var res = await client.get(Uri.parse(infoLink));
-    if (res.statusCode == 200) {
-      return RomInfo.fromJson(json.decode(res.body));
-    } else {
-      return null;
+    final client = InactivityHttpClient();
+    try {
+      var res = await client.get(Uri.parse(infoLink));
+      if (res.statusCode == 200) {
+        return RomInfo.fromJson(json.decode(res.body));
+      } else {
+        return null;
+      }
+    } finally {
+      client.close();
     }
   }
 

@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'package:http/http.dart';
 import 'package:yamata_launcher/models/contracts/json_serializable.dart';
 import 'package:yamata_launcher/services/cache_service.dart';
+import 'package:yamata_launcher/utils/http_helper.dart';
 
 typedef FromJson<T> = T Function(Map<String, dynamic> json);
 typedef FromRawJson<T> = T Function(dynamic json);
@@ -23,10 +24,15 @@ class CachedFetch {
     required FromRawJson<T> parser,
     Duration? ttl,
     Client? client,
+    // Maximum wait without receiving data, rather than a total download limit.
     Duration? timeout,
     bool forceCache = false,
   }) async {
-    client ??= Client();
+    final ownsClient = client == null;
+    final fetchClient = InactivityHttpClient(
+      client: client,
+      inactivityTimeout: timeout ?? InactivityHttpClient.defaultTimeout,
+    );
 
     final fullKey = _getFullkey(key);
 
@@ -43,7 +49,7 @@ class CachedFetch {
       }
 
       if (signature != null) {
-        final head = await client.head(Uri.parse(url));
+        final head = await fetchClient.head(Uri.parse(url));
 
         final remoteSignature =
             head.headers['etag'] ?? head.headers['content-length'];
@@ -58,9 +64,7 @@ class CachedFetch {
         }
       }
 
-      final res = await client
-          .get(Uri.parse(url))
-          .timeout(timeout ?? Duration(seconds: 25));
+      final res = await fetchClient.get(Uri.parse(url));
 
       if (res.statusCode != 200) return null;
       final decoded = utf8.decode(res.bodyBytes);
@@ -89,6 +93,8 @@ class CachedFetch {
       }
 
       return null;
+    } finally {
+      if (ownsClient) fetchClient.close();
     }
   }
 

@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:yamata_launcher/constants/console_constants.dart';
 import 'package:yamata_launcher/models/contracts/hoster.dart';
 import 'package:yamata_launcher/models/download_source.dart';
@@ -100,41 +98,41 @@ class DownloadSourcesRepository {
       ...UrlHelper.extractHeadersFromUrl(url),
     };
 
-    final client = http.Client();
-    // Try with head request
+    final client = InactivityHttpClient();
     try {
-      final res = await http
-          .head(Uri.parse(UrlHelper.getUrlWithoutHeaders(url)))
-          .timeout(Duration(seconds: 3))
-        ..headers.addAll(headers);
+      // Try with head request
+      try {
+        final res = await client.head(
+            Uri.parse(UrlHelper.getUrlWithoutHeaders(url)),
+            headers: headers);
 
-      var isDownloadable = _isDownloadable(res.headers);
-      if (isDownloadable) {
-        directDownloadUris[url] = true;
-        return true;
+        var isDownloadable = _isDownloadable(res.headers);
+        if (isDownloadable) {
+          directDownloadUris[url] = true;
+          return true;
+        }
+      } catch (err) {}
+      // try to get the actual content with a get request
+      try {
+        final streamed = await HttpHelper().sendRequestWithRedirects(
+            client, Uri.parse(UrlHelper.getUrlWithoutHeaders(url)), headers,
+            maxRedirects: 20);
+
+        final responseHeaders = streamed.headers;
+        var isDownloadble = _isDownloadable(responseHeaders);
+        print(streamed.statusCode);
+        print(responseHeaders);
+        directDownloadUris[url] = isDownloadble;
+        return isDownloadble;
+      } catch (e) {
+        print("Header probe failed: $e");
       }
-    } catch (err) {}
-    // try to get the actual content with a get request
-    try {
-      final streamed = await HttpHelper()
-          .sendRequestWithRedirects(
-              client, Uri.parse(UrlHelper.getUrlWithoutHeaders(url)), headers,
-              maxRedirects: 20)
-          .timeout(const Duration(seconds: 10));
 
-      final responseHeaders = streamed.headers;
-      var isDownloadble = _isDownloadable(responseHeaders);
-      print(streamed.statusCode);
-      print(responseHeaders);
-      directDownloadUris[url] = isDownloadble;
-      return isDownloadble;
-    } catch (e) {
-      print("Header probe failed: $e");
+      directDownloadUris[url] = false;
+      return false;
+    } finally {
       client.close();
     }
-
-    directDownloadUris[url] = false;
-    return false;
   }
 
   String getSourceTitle(dynamic responseData, DownloadSourceType type) {
@@ -152,17 +150,14 @@ class DownloadSourcesRepository {
       List<DownloadSource> sources) async {
     var sourcesWithUpdates = <String>[];
     Future<void> _checkOne(DownloadSource source) async {
-      final client = HttpClient();
+      final client = InactivityHttpClient();
 
       try {
         if (source.downloadUrl == null) return;
 
-        final request = await client.headUrl(Uri.parse(source.downloadUrl!));
-        request.followRedirects = true;
-
-        final response = await request.close();
-
-        final contentLength = response.headers.contentLength;
+        final response = await client.head(Uri.parse(source.downloadUrl!));
+        final contentLength =
+            int.tryParse(response.headers['content-length'] ?? '') ?? -1;
         final expectedSize = int.tryParse(source.sizeBytes ?? "");
 
         if (contentLength == -1) {
@@ -187,11 +182,10 @@ class DownloadSourcesRepository {
 
   Future<DownloadSourceWithDownloads?> fetchDownloadSource(
       String sourceUrl, DownloadSourceType type) async {
-    var client = new http.Client();
+    final client = InactivityHttpClient();
 
     try {
-      var res =
-          await client.get(Uri.parse(sourceUrl)).timeout(Duration(seconds: 40));
+      var res = await client.get(Uri.parse(sourceUrl));
       if (res.statusCode == 200) {
         final decoded = utf8.decode(res.bodyBytes);
         var responseData = json.decode(decoded);
@@ -227,9 +221,7 @@ class DownloadSourcesRepository {
       if (type == DownloadSourceType.Hydra) {
         const backupUrl =
             "https://raw.githubusercontent.com/PowerIndex-x/yamata-launcher-links/refs/heads/main/public/data/hydra-links-mirror.json";
-        var res = await client
-            .get(Uri.parse(backupUrl))
-            .timeout(Duration(seconds: 15));
+        var res = await client.get(Uri.parse(backupUrl));
         if (res.statusCode == 200) {
           final decoded = utf8.decode(res.bodyBytes);
           var responseData = json.decode(decoded);
@@ -243,6 +235,8 @@ class DownloadSourcesRepository {
     } catch (e) {
       print(e);
       return null;
+    } finally {
+      client.close();
     }
   }
 
